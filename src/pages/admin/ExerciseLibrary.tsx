@@ -67,6 +67,55 @@ const ExerciseLibrary: React.FC = () => {
   const [newSecondaries, setNewSecondaries] = useState<string[]>(['']);
   const [newTags, setNewTags] = useState<string[]>(['']);
 
+  // Load draft on mount
+  useEffect(() => {
+    const cached = sessionStorage.getItem('healix_draft_exercise');
+    if (cached) {
+      try {
+        const draft = JSON.parse(cached);
+        if (draft.newTitle) setNewTitle(draft.newTitle);
+        if (draft.newCategory) setNewCategory(draft.newCategory);
+        if (draft.newDifficulty) setNewDifficulty(draft.newDifficulty);
+        if (draft.newMuscle) setNewMuscle(draft.newMuscle);
+        if (draft.newBodyPart) setNewBodyPart(draft.newBodyPart);
+        if (draft.newEquipment) setNewEquipment(draft.newEquipment);
+        if (draft.newDuration) setNewDuration(draft.newDuration);
+        if (draft.newCalories) setNewCalories(draft.newCalories);
+        if (draft.newSets) setNewSets(draft.newSets);
+        if (draft.newSteps) setNewSteps(draft.newSteps);
+        if (draft.newMistakes) setNewMistakes(draft.newMistakes);
+        if (draft.newTips) setNewTips(draft.newTips);
+        if (draft.newWarnings) setNewWarnings(draft.newWarnings);
+        if (draft.newImageUrl) setNewImageUrl(draft.newImageUrl);
+        if (draft.newGifUrl) setNewGifUrl(draft.newGifUrl);
+        if (draft.newVideoUrl) setNewVideoUrl(draft.newVideoUrl);
+        if (draft.newTargets) setNewTargets(draft.newTargets);
+        if (draft.newSecondaries) setNewSecondaries(draft.newSecondaries);
+        if (draft.newTags) setNewTags(draft.newTags);
+        setIsAddModalOpen(true);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  }, []);
+
+  // Save draft whenever inputs change
+  useEffect(() => {
+    if (isAddModalOpen) {
+      sessionStorage.setItem('healix_draft_exercise', JSON.stringify({
+        newTitle, newCategory, newDifficulty, newMuscle, newBodyPart,
+        newEquipment, newDuration, newCalories, newSets, newSteps,
+        newMistakes, newTips, newWarnings, newImageUrl, newGifUrl,
+        newVideoUrl, newTargets, newSecondaries, newTags
+      }));
+    }
+  }, [
+    isAddModalOpen, newTitle, newCategory, newDifficulty, newMuscle, newBodyPart,
+    newEquipment, newDuration, newCalories, newSets, newSteps,
+    newMistakes, newTips, newWarnings, newImageUrl, newGifUrl,
+    newVideoUrl, newTargets, newSecondaries, newTags
+  ]);
+
   useEffect(() => {
     fetchExercises();
   }, []);
@@ -164,6 +213,7 @@ const ExerciseLibrary: React.FC = () => {
       setNewTargets(['']);
       setNewSecondaries(['']);
       setNewTags(['']);
+      sessionStorage.removeItem('healix_draft_exercise');
     } catch (err: any) {
       console.error(err);
       toast.error('فشل إضافة التمرين: ' + err.message);

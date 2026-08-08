@@ -63,6 +63,12 @@ const VisitorChatWidget: React.FC = () => {
     if (storedToken && storedConvId) {
       loadExistingConversation(storedToken, storedConvId);
     }
+
+    const handleOpenChat = () => {
+      setIsOpen(true);
+    };
+    window.addEventListener('open-chat', handleOpenChat);
+    return () => window.removeEventListener('open-chat', handleOpenChat);
   }, []);
 
   const loadExistingConversation = async (token: string, convId: string) => {

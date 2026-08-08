@@ -8,8 +8,18 @@ import PlanDetailsModal from '../../components/PlanDetailsModal';
 const PlansPage: React.FC = () => {
   const navigate = useNavigate();
   const { profile, user } = useAuth();
-  const [plans, setPlans] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  
+  // Stale-While-Revalidate (SWR) cache initialization
+  const [plans, setPlans] = useState<any[]>(() => {
+    const cached = sessionStorage.getItem('healix_admin_plans');
+    return cached ? JSON.parse(cached) : [];
+  });
+
+  const [loading, setLoading] = useState(() => {
+    const cached = sessionStorage.getItem('healix_admin_plans');
+    return !cached;
+  });
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -32,8 +42,10 @@ const PlansPage: React.FC = () => {
       ? data?.filter(p => p.profiles?.assigned_doctor_id === user.id) 
       : data;
 
-    setPlans(filteredByRole || []);
+    const finalPlans = filteredByRole || [];
+    setPlans(finalPlans);
     setLoading(false);
+    sessionStorage.setItem('healix_admin_plans', JSON.stringify(finalPlans));
   };
 
   const filteredPlans = plans.filter(plan => {

@@ -64,16 +64,17 @@ const Login: React.FC = () => {
       <motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
+        dir="rtl"
         className="bg-white p-8 md:p-12 rounded-3xl shadow-xl border border-sage/30 w-full max-w-md relative z-10 text-right"
       >
-        <div className="flex justify-center mb-8">
-          <Link to="/">
-            <Logo className="h-16 w-16 shadow-lg rounded-2xl" />
+        <div className="w-full text-right mb-8">
+          <Link to="/" className="inline-block">
+            <Logo className="h-14 w-14" noBackground={true} />
           </Link>
         </div>
 
-        <h2 className="text-3xl font-extrabold text-forest mb-2 text-center font-tajawal">مرحباً بعودتك</h2>
-        <p className="text-gray-500 text-center mb-8 font-medium">سجل دخولك للمتابعة</p>
+        <h2 className="text-3xl font-extrabold text-forest mb-2 text-right w-full font-tajawal">مرحباً بعودتك</h2>
+        <p className="text-gray-500 text-right mb-8 font-medium w-full">سجل دخولك لمتابعة خطتك الحالية</p>
 
         <form onSubmit={handleLogin}>
           <Input
@@ -108,7 +109,7 @@ const Login: React.FC = () => {
           </Button>
         </form>
 
-        <div className="mt-8 text-center text-forest font-medium">
+        <div className="mt-8 text-right text-forest font-medium">
           ليس لديك حساب؟{' '}
           <Link to="/signup" className="text-orange font-bold hover:underline">
             أنشئ حساب جديد

@@ -38,6 +38,44 @@ const DoctorChat: React.FC = () => {
 
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // ── Persistent Chat State Effects ──
+  useEffect(() => {
+    if (selectedInquiry) {
+      sessionStorage.setItem('healix_doctor_selected_inquiry_id', selectedInquiry.id);
+    } else {
+      sessionStorage.removeItem('healix_doctor_selected_inquiry_id');
+    }
+  }, [selectedInquiry]);
+
+  useEffect(() => {
+    if (inquiries.length > 0 && !selectedInquiry) {
+      const cachedId = sessionStorage.getItem('healix_doctor_selected_inquiry_id');
+      if (cachedId) {
+        const inquiry = inquiries.find(i => i.id === cachedId);
+        if (inquiry) setSelectedInquiry(inquiry);
+      }
+    }
+  }, [inquiries, selectedInquiry]);
+
+  useEffect(() => {
+    if (selectedInquiry?.id) {
+      const draft = sessionStorage.getItem(`healix_chat_draft_${selectedInquiry.id}`);
+      setNewMessage(draft || '');
+    } else {
+      setNewMessage('');
+    }
+  }, [selectedInquiry?.id]);
+
+  useEffect(() => {
+    if (selectedInquiry?.id) {
+      if (newMessage) {
+        sessionStorage.setItem(`healix_chat_draft_${selectedInquiry.id}`, newMessage);
+      } else {
+        sessionStorage.removeItem(`healix_chat_draft_${selectedInquiry.id}`);
+      }
+    }
+  }, [newMessage, selectedInquiry?.id]);
+
   // ─── Fetch Inquiries ──────────────────────────────────────
   const fetchInquiries = useCallback(async () => {
     if (!user) return;

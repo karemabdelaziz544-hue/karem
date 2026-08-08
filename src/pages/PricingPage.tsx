@@ -159,40 +159,7 @@ const PricingPage: React.FC = () => {
         </div>
       </section>
 
-      {/* SECTION 4: Comparison Table */}
-      <section className="py-24 px-6 md:px-12 bg-white relative">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-16 space-y-4">
-            <h2 className="text-3xl md:text-5xl font-black text-forest">ماذا ستحصل عليه؟</h2>
-            <p className="text-base text-forest/70">مقارنة شاملة لخصائص الحساب الرئيسي والحسابات الفرعية.</p>
-          </div>
 
-          <div className="border border-gray-100 rounded-[2.5rem] overflow-hidden shadow-lg bg-[#fbfdf7]">
-            <table className="w-full text-right border-collapse">
-              <thead>
-                <tr className="bg-forest text-white text-xs font-black">
-                  <th className="p-5 font-black">الميزة</th>
-                  <th className="p-5 text-center font-black">الحساب الرئيسي</th>
-                  <th className="p-5 text-center font-black">الحساب الفرعي</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 text-xs font-bold text-forest">
-                {comparisons.map((comp, idx) => (
-                  <tr key={idx} className="hover:bg-white transition-colors">
-                    <td className="p-5 font-black">{comp.name}</td>
-                    <td className="p-5 text-center">
-                      {comp.main ? <span className="text-emerald-500 font-bold text-lg">✔</span> : <span className="text-red-500 font-bold text-lg">✘</span>}
-                    </td>
-                    <td className="p-5 text-center">
-                      {comp.sub ? <span className="text-emerald-500 font-bold text-lg">✔</span> : <span className="text-red-500 font-bold text-lg">✘</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </section>
 
       {/* SECTION 5: Why Families Choose Healix */}
       <section className="py-24 px-6 md:px-12 bg-[#fbfdf7] border-t border-gray-100">

@@ -301,9 +301,12 @@ const DoctorClientDetails: React.FC = () => {
       </div>
     </div>
 
-        {/* العمود الرئيسي (السجلات الطبية InBody & Lab + Profiles) */}
+        {/* العمود الرئيسي (السجلات الطبية InBody & Lab + Profiles + المتابعة الحية) */}
         <div className="lg:col-span-2 space-y-6">
           
+          {/* ⚡ بطاقة المتابعة الحية لالتزام العميل اليومي */}
+          <LiveClientComplianceCard clientId={id!} activePlan={pastPlans.find(p => p.status === 'active')} />
+
           {/* 🚨 التنبيه الذكي (Smart Alert) */}
           {needsAttention && (
             <div className="bg-red-50 border-2 border-red-200 p-6 rounded-[2rem] flex items-start gap-4 animate-in fade-in zoom-in duration-500">
@@ -482,6 +485,129 @@ const DoctorClientDetails: React.FC = () => {
 
         </div>
       </div>
+    </div>
+  );
+};
+
+const LiveClientComplianceCard: React.FC<{ clientId: string; activePlan?: any }> = ({ clientId, activePlan }) => {
+  const [tasks, setTasks] = useState<any[]>([]);
+  const [completedIds, setCompletedIds] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState(true);
+  const [currentDayNum, setCurrentDayNum] = useState(1);
+
+  const fetchTodayCompliance = async () => {
+    if (!activePlan || !clientId) { setLoading(false); return; }
+
+    const startDate = new Date(activePlan.start_date || activePlan.created_at);
+    startDate.setHours(0, 0, 0, 0);
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const dayNum = Math.max(1, Math.floor((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+    setCurrentDayNum(dayNum);
+
+    const getLocalDateString = (d = new Date()) => {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+    const todayStr = getLocalDateString();
+
+    const { data: allTasks } = await supabase
+      .from('plan_tasks')
+      .select('*')
+      .eq('plan_id', activePlan.id)
+      .order('order_index', { ascending: true });
+
+    const todayTasks = allTasks?.filter(t => {
+      if (t.day_number !== undefined && t.day_number !== null) {
+        return t.day_number === dayNum;
+      }
+      const name = t.day_name || "";
+      if (dayNum === 1 && /اليوم\s*(الأول|1($|\D))/.test(name)) return true;
+      const match = name.match(/\d+/);
+      if (match) return parseInt(match[0], 10) === dayNum;
+      return name.includes(String(dayNum));
+    }) || [];
+
+    const { data: logs } = await supabase
+      .from('daily_task_logs')
+      .select('task_id, is_completed')
+      .eq('user_id', clientId)
+      .eq('log_date', todayStr);
+
+    const doneIds = new Set(logs?.filter(l => l.is_completed).map(l => l.task_id) || []);
+
+    setTasks(todayTasks);
+    setCompletedIds(doneIds);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    fetchTodayCompliance();
+
+    const channel = supabase
+      .channel(`doc_live_comp_${clientId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'daily_task_logs', filter: `user_id=eq.${clientId}` }, () => {
+        fetchTodayCompliance();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [clientId, activePlan?.id]);
+
+  if (!activePlan) return null;
+
+  const doneCount = tasks.filter(t => completedIds.has(t.id)).length;
+  const totalCount = tasks.length;
+  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+  return (
+    <div className="bg-white p-6 rounded-[2.5rem] shadow-sm border border-slate-100 space-y-4 font-tajawal">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="font-black text-slate-800 text-sm flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
+            متابعة إنجاز اليوم (اليوم {currentDayNum}) ⚡
+          </h3>
+          <p className="text-[10px] text-slate-400 font-bold mt-0.5">تحديث لحظي عند توثيق الوجبات والتمارين من تطبيق العميل</p>
+        </div>
+        <div className="text-left">
+          <span className={`text-sm font-black ${pct >= 50 ? 'text-forest' : 'text-orange'}`}>{pct}%</span>
+          <p className="text-[9px] font-bold text-slate-400">{doneCount} من {totalCount} مهام</p>
+        </div>
+      </div>
+
+      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+        <div className={`h-full transition-all duration-700 ${pct >= 50 ? 'bg-forest' : 'bg-orange'}`} style={{ width: `${pct}%` }} />
+      </div>
+
+      {loading ? (
+        <div className="py-4 text-center text-xs font-bold text-slate-400 animate-pulse">جاري جلب إنجاز اليوم...</div>
+      ) : tasks.length > 0 ? (
+        <div className="space-y-2 pt-2">
+          {tasks.map((task) => {
+            const isDone = completedIds.has(task.id);
+            return (
+              <div key={task.id} className="bg-slate-50 p-3 rounded-2xl border border-slate-100/80 flex items-center justify-between text-xs font-bold">
+                <div className="flex items-center gap-2.5">
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${isDone ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-transparent'}`}>
+                    ✓
+                  </div>
+                  <span className={isDone ? 'line-through text-slate-400 font-medium' : 'text-slate-700 font-bold'}>{task.content}</span>
+                </div>
+                <span className={`text-[9px] font-black px-2 py-0.5 rounded-lg ${isDone ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500'}`}>
+                  {isDone ? 'تم الإنجاز ✅' : 'في الانتظار ⏳'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="text-center py-4 text-[11px] text-slate-400 font-bold italic">لا توجد مهام محددة لليوم في الخطة الحالية</div>
+      )}
     </div>
   );
 };

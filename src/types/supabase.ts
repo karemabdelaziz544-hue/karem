@@ -894,6 +894,7 @@ export type Database = {
       plans: {
         Row: {
           created_at: string
+          duration_days?: number | null
           id: string
           plan_type: string
           start_date: string | null
@@ -903,6 +904,7 @@ export type Database = {
         }
         Insert: {
           created_at?: string
+          duration_days?: number | null
           id?: string
           plan_type?: string
           start_date?: string | null
@@ -912,6 +914,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          duration_days?: number | null
           id?: string
           plan_type?: string
           start_date?: string | null

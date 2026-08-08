@@ -1,43 +1,67 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
-import { ChevronRight, Plus, Trash2, Save, Calendar, Copy, ArrowRight, Loader2, Search, Dumbbell, X } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import {
+  ChevronRight, Plus, Trash2, Save, User, Calendar, Copy, Search, Dumbbell, X,
+  Utensils, BookOpen, Eye, Gift, Check, ChevronUp, ChevronDown, Lock, Star
+} from 'lucide-react';
 import Button from '../../components/Button';
 import Input from '../../components/Input';
 import toast from 'react-hot-toast';
+import Avatar from '../../components/Avatar';
 import type { Profile } from '../../types';
+import {
+  NutritionTemplate,
+  MealType,
+  MEAL_TYPES_CONFIG,
+  PRESET_CATEGORIES,
+  toArabicNumeral
+} from '../../types/nutritionTypes';
+import { NutritionTemplateService } from '../../lib/nutritionService';
 
-// تعريف الأنواع
-type Task = { id?: string; content: string; type?: string; metadata?: any; is_completed?: boolean }; 
-type PlanDay = { name: string; tasks: Task[] };
+type MealBlock = {
+  id?: string; // Existing DB task ID if any
+  type: MealType;
+  foods: string[];
+};
 
-const EditPlan: React.FC = () => {
+type PlanDay = {
+  name: string;
+  isFreeDay?: boolean;
+  freeDayNotes?: string;
+  meals: MealBlock[];
+};
+
+export const EditPlan: React.FC = () => {
   const { planId } = useParams();
   const navigate = useNavigate();
+  const { profile, user: currentUser } = useAuth();
 
   const [targetUser, setTargetUser] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [durationDays, setDurationDays] = useState<number>(14);
 
   const [title, setTitle] = useState('');
   const [days, setDays] = useState<PlanDay[]>([]);
-  const [presets, setPresets] = useState<any[]>([]);
-  const [planType, setPlanType] = useState('nutrition');
-
-  // Exercise Selection Modal States
-  const [isExModalOpen, setIsExModalOpen] = useState(false);
-  const [exSearch, setExSearch] = useState('');
-  const [exBodyPart, setExBodyPart] = useState('');
-  const [exDifficulty, setExDifficulty] = useState('');
-  const [activeTaskIndices, setActiveTaskIndices] = useState<{ dayIndex: number; taskIndex: number } | null>(null);
-  
-  // لتخزين IDs المهام التي تم حذفها لنقوم بحذفها من الداتابيز عند الحفظ
   const [deletedTaskIds, setDeletedTaskIds] = useState<string[]>([]);
+  const [activeDayNum, setActiveDayNum] = useState(1);
 
+  // Template Library Modal States
+  const [isTemplateLibraryModalOpen, setIsTemplateLibraryModalOpen] = useState(false);
+  const [libraryTemplates, setLibraryTemplates] = useState<NutritionTemplate[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [librarySearch, setLibrarySearch] = useState('');
+  const [libraryCategory, setLibraryCategory] = useState('الكل');
+
+  // Preview Modal
+  const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
+
+  // Fetch Plan & Tasks from Supabase
   useEffect(() => {
     const fetchPlanDetails = async () => {
       try {
-        // 1. جلب تفاصيل الخطة
         const { data: plan, error: planError } = await supabase
           .from('plans')
           .select('*, profiles(*, manager:profiles!manager_id(full_name))')
@@ -47,10 +71,9 @@ const EditPlan: React.FC = () => {
         if (planError) throw planError;
 
         setTitle(plan.title);
+        setDurationDays((plan as any).duration_days || 14);
         setTargetUser(plan.profiles);
-        setPlanType(plan.plan_type || 'nutrition');
 
-        // 2. جلب المهام
         const { data: tasks, error: tasksError } = await supabase
           .from('plan_tasks')
           .select('*')
@@ -59,36 +82,56 @@ const EditPlan: React.FC = () => {
 
         if (tasksError) throw tasksError;
 
-        // 3. تجميع المهام في أيام
         if (tasks) {
-          const grouped: Record<string, Task[]> = {};
-          // نستخدم Set للحفاظ على ترتيب الأيام
+          const grouped: Record<string, MealBlock[]> = {};
+          const isFreeDayMap: Record<string, boolean> = {};
+          const freeDayNotesMap: Record<string, string> = {};
           const dayNamesSet = new Set<string>();
-          
+
           tasks.forEach((task) => {
-             const dName = task.day_name || 'اليوم الأول';
-             if (!grouped[dName]) {
-                 grouped[dName] = [];
-                 dayNamesSet.add(dName);
-             }
-             grouped[dName].push({ 
-                 id: task.id, 
-                 content: task.content,
-                 type: task.task_type || 'other',
-                 metadata: task.metadata || {},
-                 is_completed: task.is_completed ?? false 
-             });
+            const dName = task.day_name || 'اليوم 1';
+            if (!grouped[dName]) {
+              grouped[dName] = [];
+              dayNamesSet.add(dName);
+            }
+
+            if (task.task_type === 'free_day' || (task.metadata as any)?.is_free_day) {
+              isFreeDayMap[dName] = true;
+              if ((task.metadata as any)?.free_day_notes || task.content) {
+                freeDayNotesMap[dName] = (task.metadata as any)?.free_day_notes || task.content;
+              }
+            } else {
+              // Split content by newline '\n' to extract food lines for this meal
+              const foodLines = task.content ? task.content.split('\n') : [''];
+              grouped[dName].push({
+                id: task.id,
+                type: (task.task_type || 'breakfast') as MealType,
+                foods: foodLines
+              });
+            }
           });
 
-          // تحويلها لمصفوفة الـ State
           const loadedDays = Array.from(dayNamesSet).map(name => ({
-              name,
-              tasks: grouped[name]
+            name,
+            isFreeDay: !!isFreeDayMap[name],
+            freeDayNotes: freeDayNotesMap[name] || '',
+            meals: grouped[name]?.length > 0 ? grouped[name] : [
+              { type: 'breakfast' as MealType, foods: [''] },
+              { type: 'lunch' as MealType, foods: [''] },
+              { type: 'dinner' as MealType, foods: [''] }
+            ]
           }));
 
-          setDays(loadedDays.length > 0 ? loadedDays : [{ name: 'اليوم الأول', tasks: [{ content: '', type: 'other', metadata: {} }] }]);
+          setDays(loadedDays.length > 0 ? loadedDays : [{
+            name: 'اليوم 1',
+            isFreeDay: false,
+            meals: [
+              { type: 'breakfast', foods: [''] },
+              { type: 'lunch', foods: [''] },
+              { type: 'dinner', foods: [''] }
+            ]
+          }]);
         }
-
       } catch (err) {
         toast.error("فشل تحميل الخطة");
         navigate(-1);
@@ -98,522 +141,786 @@ const EditPlan: React.FC = () => {
     };
 
     if (planId) fetchPlanDetails();
-  }, [planId]);
+  }, [planId, navigate]);
+
+  // Load Templates from Library
+  const loadLibraryTemplates = useCallback(async () => {
+    setLibraryLoading(true);
+    const list = await NutritionTemplateService.fetchTemplates(currentUser?.id || '', {
+      search: librarySearch,
+      category: libraryCategory,
+      scope: 'all'
+    });
+    setLibraryTemplates(list);
+    setLibraryLoading(false);
+  }, [currentUser, librarySearch, libraryCategory]);
 
   useEffect(() => {
-    const fetchPresets = async () => {
-      const { data } = await supabase.from('preset_exercises' as any).select('*').order('title');
-      if (data) setPresets(data);
-    };
-    fetchPresets();
-  }, []);
+    if (isTemplateLibraryModalOpen) {
+      loadLibraryTemplates();
+    }
+  }, [isTemplateLibraryModalOpen, loadLibraryTemplates]);
 
-  // --- دوال التحكم ---
+  // Action: Apply Selected Template from Library
+  const handleSelectTemplateFromLibrary = async (templateId: string) => {
+    const toastId = toast.loading('جاري استبدال الوجبات بالقالب المختار...');
+    const fullTemplate = await NutritionTemplateService.fetchTemplateDetails(templateId);
+    toast.dismiss(toastId);
 
-  const addDay = () => {
-    setDays([...days, { name: `اليوم ${days.length + 1}`, tasks: [{ content: '', type: planType === 'workout' ? 'workout' : 'other', metadata: {} }] }]);
+    if (!fullTemplate) {
+      toast.error('تعذر جلب تفاصيل القالب');
+      return;
+    }
+
+    // Mark current DB task IDs for deletion
+    const existingIds: string[] = [];
+    days.forEach(d => {
+      d.meals.forEach(m => {
+        if (m.id) existingIds.push(m.id);
+      });
+    });
+    setDeletedTaskIds(prev => [...prev, ...existingIds]);
+
+    setDurationDays(fullTemplate.days_count);
+
+    if (fullTemplate.days && fullTemplate.days.length > 0) {
+      const mappedDays: PlanDay[] = fullTemplate.days.map((d) => {
+        const mealMap: Record<string, string[]> = {};
+        const mealOrder: MealType[] = [];
+
+        if (d.foods && d.foods.length > 0) {
+          d.foods.forEach(f => {
+            if (!mealMap[f.meal_type]) {
+              mealMap[f.meal_type] = [];
+              mealOrder.push(f.meal_type as MealType);
+            }
+            if (f.food_name.trim()) {
+              mealMap[f.meal_type].push(f.food_name);
+            }
+          });
+        }
+
+        const mealsList: MealBlock[] = mealOrder.map(mType => ({
+          type: mType,
+          foods: mealMap[mType].length > 0 ? mealMap[mType] : ['']
+        }));
+
+        const finalMeals = mealsList.length > 0 ? mealsList : [
+          { type: 'breakfast' as MealType, foods: [''] },
+          { type: 'lunch' as MealType, foods: [''] },
+          { type: 'dinner' as MealType, foods: [''] }
+        ];
+
+        return {
+          name: `اليوم ${d.day_number}`,
+          isFreeDay: !!d.is_free_day,
+          freeDayNotes: d.free_day_notes || '',
+          meals: finalMeals
+        };
+      });
+      setDays(mappedDays);
+    }
+
+    setIsTemplateLibraryModalOpen(false);
+    setActiveDayNum(1);
+    toast.success(`تم تحميل القالب "${fullTemplate.name}" بنجاح!`);
   };
 
-  const removeDay = (dayIndex: number) => {
-    if (days.length === 1) return toast.error("لا يمكن حذف اليوم الوحيد");
-    
-    // نجمع IDs المهام المحذوفة في هذا اليوم
-    const dayTasks = days[dayIndex].tasks;
-    const idsToDelete = dayTasks.filter(t => t.id).map(t => t.id as string);
+  // Actions for Days
+  const handleAddDay = () => {
+    const newDayNum = days.length + 1;
+    setDays([...days, {
+      name: `اليوم ${newDayNum}`,
+      isFreeDay: false,
+      meals: [
+        { type: 'breakfast', foods: [''] },
+        { type: 'lunch', foods: [''] },
+        { type: 'dinner', foods: [''] }
+      ]
+    }]);
+    setDurationDays(Math.max(durationDays, newDayNum));
+    setActiveDayNum(newDayNum);
+  };
+
+  const handleDeleteCurrentDay = () => {
+    if (days.length <= 1) {
+      toast.error('لا يمكن حذف اليوم الوحيد');
+      return;
+    }
+    if (!window.confirm(`هل أنت متأكد من رغبتك في حذف اليوم ${activeDayNum}؟`)) return;
+
+    const dayMeals = days[activeDayNum - 1]?.meals || [];
+    const idsToDelete = dayMeals.filter(m => m.id).map(m => m.id as string);
     setDeletedTaskIds(prev => [...prev, ...idsToDelete]);
 
-    const newDays = [...days];
-    newDays.splice(dayIndex, 1);
+    const newDays = days.filter((_, idx) => idx !== activeDayNum - 1).map((d, idx) => ({
+      ...d,
+      name: `اليوم ${idx + 1}`
+    }));
+
     setDays(newDays);
+    setDurationDays(newDays.length);
+    setActiveDayNum(Math.max(1, activeDayNum - 1));
+    toast.success('تم حذف اليوم بنجاح');
   };
 
-  const updateDayName = (dayIndex: number, newName: string) => {
-    const newDays = [...days];
-    newDays[dayIndex].name = newName;
-    setDays(newDays);
-  };
-
-  const addTaskToDay = (dayIndex: number) => {
-    const newDays = [...days];
-    newDays[dayIndex].tasks.push({ content: '', type: planType === 'workout' ? 'workout' : 'other', metadata: {} });
-    setDays(newDays);
-  };
-
-  const removeTaskFromDay = (dayIndex: number, taskIndex: number) => {
-    const newDays = [...days];
-    const taskToDelete = newDays[dayIndex].tasks[taskIndex];
-    
-    // لو المهمة كانت محفوظة، ضيفها لقائمة الحذف
-    if (taskToDelete.id) {
-        setDeletedTaskIds(prev => [...prev, taskToDelete.id as string]);
-    }
-
-    newDays[dayIndex].tasks.splice(taskIndex, 1);
-    setDays(newDays);
-  };
-
-  const updateTaskType = (dayIndex: number, taskIndex: number, type: string) => {
-    const newDays = [...days];
-    newDays[dayIndex].tasks[taskIndex].type = type;
-    if (type === 'workout' && !newDays[dayIndex].tasks[taskIndex].metadata) {
-      newDays[dayIndex].tasks[taskIndex].metadata = {};
-    }
-    setDays(newDays);
-  };
-
-  const updateTaskContent = (dayIndex: number, taskIndex: number, value: string) => {
-    const newDays = [...days];
-    newDays[dayIndex].tasks[taskIndex].content = value;
-    setDays(newDays);
-  };
-
-  const openExerciseModal = (dayIndex: number, taskIndex: number) => {
-    setActiveTaskIndices({ dayIndex, taskIndex });
-    setExSearch('');
-    setExBodyPart('');
-    setExDifficulty('');
-    setIsExModalOpen(true);
-  };
-
-  const selectExerciseForTask = (exercise: any) => {
-    if (activeTaskIndices === null) return;
-    const { dayIndex, taskIndex } = activeTaskIndices;
-    const ns = [...days];
-    ns[dayIndex].tasks[taskIndex].content = exercise.title;
-    ns[dayIndex].tasks[taskIndex].type = 'workout';
-    ns[dayIndex].tasks[taskIndex].metadata = {
-      exercise_id: exercise.id,
-      sets: exercise.default_sets,
-      duration: exercise.default_duration,
-      calories: exercise.default_calories,
-      rest: '60s',
-      notes: exercise.tips
+  const handleToggleFreeDay = (dayIdx: number) => {
+    const updated = [...days];
+    const nextState = !updated[dayIdx].isFreeDay;
+    updated[dayIdx] = {
+      ...updated[dayIdx],
+      isFreeDay: nextState,
+      freeDayNotes: nextState ? 'وجبة فري مفتوحة بحرية 🎉' : ''
     };
-    setDays(ns);
-    setIsExModalOpen(false);
-    toast.success(`تم اختيار تمرين: ${exercise.title}`);
+    setDays(updated);
   };
 
-  const duplicateDay = (dayIndex: number) => {
-    const dayToCopy = days[dayIndex];
-    // نسخ المهام بدون ID عشان تعتبر جديدة
-    const newTasks = dayToCopy.tasks.map(t => ({ 
-      content: t.content,
-      type: t.type || 'other',
-      metadata: t.metadata ? JSON.parse(JSON.stringify(t.metadata)) : {}
-    })); 
-    
-    const newDay = { name: `${dayToCopy.name} (نسخة)`, tasks: newTasks };
-    setDays([...days, newDay]);
-    toast.success("تم تكرار اليوم!");
+  const handleUpdateFreeDayNotes = (dayIdx: number, notes: string) => {
+    const updated = [...days];
+    updated[dayIdx] = { ...updated[dayIdx], freeDayNotes: notes };
+    setDays(updated);
   };
 
-  // --- الحفظ ---
-  const handleSave = async () => {
-    if (!title) return toast.error("اكتب عنواناً للخطة");
-    
-    setSubmitting(true);
-    try {
-        // 1. تحديث عنوان الخطة
-        const { error: planError } = await supabase
-            .from('plans')
-            .update({ title: title })
-            .eq('id', planId!);
-
-        if (planError) throw planError;
-
-        // 2. حذف المهام اللي اتمسحت من الداتابيز
-        if (deletedTaskIds.length > 0) {
-            await supabase.from('plan_tasks').delete().in('id', deletedTaskIds);
-        }
-
-        // 3. تحديث أو إضافة المهام
-        let globalOrderIndex = 0;
-        
-        for (let dayIdx = 0; dayIdx < days.length; dayIdx++) {
-            const day = days[dayIdx];
-            for (const task of day.tasks) {
-                const taskData = {
-                    plan_id: planId!,
-                    content: task.content,
-                    task_type: task.type || 'other',
-                    day_name: day.name,
-                    day_number: dayIdx + 1, // Store the calculated day number directly for ease of filtering
-                    order_index: globalOrderIndex++,
-                    metadata: task.type === 'workout' ? task.metadata : null,
-                    // نحافظ على حالة الإنجاز لو موجودة، أو false للجديد
-                    is_completed: task.is_completed || false 
-                };
-
-                if (task.id) {
-                    // تحديث (Update)
-                    await supabase.from('plan_tasks').update(taskData).eq('id', task.id);
-                } else {
-                    // جديد (Insert)
-                    await supabase.from('plan_tasks').insert(taskData);
-                }
-            }
-        }
-
-        toast.success("تم تحديث النظام بنجاح! 🎉");
-        navigate(-1); // رجوع للصفحة السابقة
-
-    } catch (err) {
-        toast.error("فشل الحفظ");
-    } finally {
-        setSubmitting(false);
+  // Actions for Meals & Foods
+  const handleAddMealToDay = (dayIdx: number, mealType: MealType) => {
+    const updated = [...days];
+    const existing = updated[dayIdx].meals.find(m => m.type === mealType);
+    if (!existing) {
+      updated[dayIdx].meals.push({ type: mealType, foods: [''] });
+      setDays(updated);
     }
   };
 
-  if (loading) return <div className="p-10 text-center font-bold text-forest">جاري تحميل الخطة...</div>;
+  const handleRemoveMealFromDay = (dayIdx: number, mealType: MealType) => {
+    const updated = [...days];
+    const removedMeal = updated[dayIdx].meals.find(m => m.type === mealType);
+    if (removedMeal && removedMeal.id) {
+      setDeletedTaskIds(prev => [...prev, removedMeal.id!]);
+    }
+    updated[dayIdx].meals = updated[dayIdx].meals.filter(m => m.type !== mealType);
+    setDays(updated);
+  };
+
+  const handleMoveMealUp = (dayIdx: number, mealIdx: number) => {
+    if (mealIdx <= 0) return;
+    const updated = [...days];
+    const meals = updated[dayIdx].meals;
+    const temp = meals[mealIdx - 1];
+    meals[mealIdx - 1] = meals[mealIdx];
+    meals[mealIdx] = temp;
+    setDays(updated);
+  };
+
+  const handleMoveMealDown = (dayIdx: number, mealIdx: number) => {
+    const updated = [...days];
+    const meals = updated[dayIdx].meals;
+    if (mealIdx >= meals.length - 1) return;
+    const temp = meals[mealIdx + 1];
+    meals[mealIdx + 1] = meals[mealIdx];
+    meals[mealIdx] = temp;
+    setDays(updated);
+  };
+
+  const handleAddFoodRowToMeal = (dayIdx: number, mealIdx: number) => {
+    const updated = [...days];
+    updated[dayIdx].meals[mealIdx].foods.push('');
+    setDays(updated);
+  };
+
+  const handleUpdateFoodText = (dayIdx: number, mealIdx: number, foodIdx: number, text: string) => {
+    const updated = [...days];
+    updated[dayIdx].meals[mealIdx].foods[foodIdx] = text;
+    setDays(updated);
+  };
+
+  const handleRemoveFoodRow = (dayIdx: number, mealIdx: number, foodIdx: number) => {
+    const updated = [...days];
+    updated[dayIdx].meals[mealIdx].foods.splice(foodIdx, 1);
+    if (updated[dayIdx].meals[mealIdx].foods.length === 0) {
+      updated[dayIdx].meals[mealIdx].foods = [''];
+    }
+    setDays(updated);
+  };
+
+  // Save Edit Handler: 1 Task Row per Meal with foods combined by '\n'
+  const handleSave = async () => {
+    if (!title.trim()) return toast.error("اكتب عنواناً للخطة");
+    setSubmitting(true);
+
+    try {
+      // 1. Update Master Plan Record
+      const updatePayload: any = {
+        title: title.trim(),
+        duration_days: durationDays || days.length || 14
+      };
+
+      let { error: planError } = await supabase
+        .from('plans')
+        .update(updatePayload)
+        .eq('id', planId!);
+
+      if (planError && planError.message?.includes('duration_days')) {
+        delete updatePayload.duration_days;
+        const res2 = await supabase.from('plans').update(updatePayload).eq('id', planId!);
+        if (res2.error) throw res2.error;
+      } else if (planError) {
+        throw planError;
+      }
+
+      // 2. Delete Removed Tasks from DB
+      if (deletedTaskIds.length > 0) {
+        await supabase.from('plan_tasks').delete().in('id', deletedTaskIds);
+      }
+
+      // 3. Insert or Update 1 Task Record per Meal
+      let orderIdx = 0;
+      for (let dayIdx = 0; dayIdx < days.length; dayIdx++) {
+        const day = days[dayIdx];
+
+        if (day.isFreeDay) {
+          await supabase.from('plan_tasks').insert({
+            plan_id: planId!,
+            content: day.freeDayNotes || 'يوم فري مفتوح 🎉🍕',
+            task_type: 'free_day',
+            day_name: day.name,
+            day_number: dayIdx + 1,
+            order_index: orderIdx++,
+            is_completed: false,
+            metadata: { is_free_day: true, free_day_notes: day.freeDayNotes }
+          });
+        }
+
+        for (const meal of day.meals) {
+          const nonFreeFoods = meal.foods.map(f => f.trim()).filter(Boolean);
+          if (nonFreeFoods.length > 0) {
+            const combinedContent = nonFreeFoods.join('\n');
+
+            if (meal.id) {
+              await supabase.from('plan_tasks').update({
+                content: combinedContent,
+                task_type: day.isFreeDay ? 'free_day' : meal.type,
+                day_name: day.name,
+                day_number: dayIdx + 1,
+                order_index: orderIdx++,
+                metadata: day.isFreeDay ? { is_free_day: true } : null
+              }).eq('id', meal.id);
+            } else {
+              await supabase.from('plan_tasks').insert({
+                plan_id: planId!,
+                content: combinedContent,
+                task_type: day.isFreeDay ? 'free_day' : meal.type,
+                day_name: day.name,
+                day_number: dayIdx + 1,
+                order_index: orderIdx++,
+                is_completed: false,
+                metadata: day.isFreeDay ? { is_free_day: true } : null
+              });
+            }
+          }
+        }
+      }
+
+      toast.success("تم تحديث النظام الغذائي بنجاح! 🎉");
+      navigate(-1);
+    } catch (err: any) {
+      console.error(err);
+      toast.error("حدث خطأ أثناء الحفظ: " + (err.message || 'خطأ غير معروف'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-screen bg-slate-50 text-slate-500 font-bold">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-700 mr-2"></div>
+        جاري تحميل تفاصيل الخطة...
+      </div>
+    );
+  }
+
+  const currentDayIndex = activeDayNum - 1;
+  const activeDayObject = days[currentDayIndex] || days[0];
 
   return (
-    <div className="max-w-4xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500 pb-20">
-      
-      {/* Header */}
-      <div className="flex items-center gap-4 mb-8">
-        <button onClick={() => navigate(-1)} className="p-2 bg-white rounded-full shadow-sm hover:bg-gray-100">
-            <ArrowRight />
-        </button>
-        <div>
-          <h1 className="text-2xl font-extrabold text-forest">تعديل النظام</h1>
-          <p className="text-gray-500">للعميل: <span className="font-bold text-orange">{targetUser?.full_name}</span></p>
-        </div>
-      </div>
+    <div className="flex flex-col h-screen bg-slate-50 text-right font-sans overflow-hidden" dir="rtl">
 
-      {/* Plan Details */}
-      <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 mb-6">
-        <Input label="عنوان النظام" value={title} onChange={(e) => setTitle(e.target.value)} />
-      </div>
+      {/* Sticky Main Header */}
+      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200 px-6 py-3.5 shadow-2xs">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
 
-      {/* Days List */}
-      <div className="space-y-6">
-        {days.map((day, dayIndex) => (
-            <div key={dayIndex} className="bg-white p-6 rounded-3xl shadow-sm border border-gray-200 relative animate-in fade-in">
-                
-                {/* Day Header */}
-                <div className="flex items-center gap-3 mb-4 pb-4 border-b border-gray-100">
-                    <div className="bg-forest/10 p-2 rounded-lg text-forest"><Calendar size={20}/></div>
-                    <div className="flex-1">
-                        <input 
-                            type="text" 
-                            value={day.name}
-                            onChange={(e) => updateDayName(dayIndex, e.target.value)}
-                            className="font-bold text-lg text-forest bg-transparent outline-none w-full placeholder-gray-300"
-                            placeholder="اسم اليوم"
-                        />
-                    </div>
-                    <button onClick={() => duplicateDay(dayIndex)} title="تكرار اليوم" className="text-gray-400 hover:text-forest p-2"><Copy size={18}/></button>
-                    {days.length > 1 && (
-                        <button onClick={() => removeDay(dayIndex)} title="حذف اليوم" className="text-red-400 hover:text-red-600 p-2"><Trash2 size={18}/></button>
-                    )}
-                </div>
+          {/* Title & Client Badge */}
+          <div className="flex items-center gap-3 flex-1 min-w-[300px]">
+            <button
+              onClick={() => navigate(-1)}
+              className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition-colors shrink-0"
+              title="رجوع"
+            >
+              <ChevronRight size={18} />
+            </button>
 
-                {/* Tasks */}
-                <div className="space-y-4">
-                    {day.tasks.map((task, taskIndex) => {
-                       const isWorkout = task.type === 'workout';
-                       return (
-                         <div key={taskIndex} className="bg-slate-50/50 p-4 rounded-2xl border border-slate-100 flex flex-col gap-3 animate-in slide-in-from-right-2">
-                           <div className="flex gap-2 items-center">
-                              <select 
-                                value={task.type} 
-                                onChange={(e) => updateTaskType(dayIndex, taskIndex, e.target.value)} 
-                                className="p-3 bg-white border border-slate-200 rounded-xl text-[11px] font-black w-28 shrink-0 appearance-none text-center outline-none focus:border-forest transition-colors"
-                              >
-                                {planType === 'workout' ? (
-                                  <option value="workout">💪 تمرين</option>
-                                ) : (
-                                  <>
-                                    <option value="other">عام</option>
-                                    <option value="breakfast">🍳 إفطار</option>
-                                    <option value="lunch">🍗 غداء</option>
-                                    <option value="dinner">🥗 عشاء</option>
-                                    <option value="snack">🍎 سناك</option>
-                                  </>
-                                )}
-                              </select>
-                               {isWorkout ? (
-                                 <input 
-                                   type="text"
-                                   value={task.content} 
-                                   onChange={(e) => updateTaskContent(dayIndex, taskIndex, e.target.value)}
-                                   placeholder="اسم التمرين..."
-                                   className="p-3 bg-white border border-slate-200 rounded-xl text-sm font-bold flex-1 outline-none focus:border-forest transition-colors"
-                                 />
-                               ) : (
-                                 <textarea 
-                                   value={task.content} 
-                                   onChange={(e) => updateTaskContent(dayIndex, taskIndex, e.target.value)}
-                                   placeholder="تفاصيل الوجبة (اضغط Enter لكتابة كل مكون في سطر جديد)..."
-                                   rows={Math.max(1, task.content.split('\n').length)}
-                                   className="p-3 bg-white border border-slate-200 rounded-xl text-sm font-bold flex-1 outline-none focus:border-forest transition-colors resize-y min-h-[48px] py-3.5"
-                                 />
-                               )}
-                               {isWorkout && (
-                                 <button
-                                   type="button"
-                                   onClick={() => openExerciseModal(dayIndex, taskIndex)}
-                                   className="p-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-black shrink-0 transition-colors"
-                                 >
-                                   اختر من المكتبة
-                                 </button>
-                               )}
-                               <button onClick={() => removeTaskFromDay(dayIndex, taskIndex)} className="text-slate-300 hover:text-rose-500 p-2"><Trash2 size={16}/></button>
-                           </div>
-
-                           {isWorkout && (
-                             <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col gap-3 mt-1 animate-in fade-in duration-200 text-right">
-                               <div className="flex flex-col md:flex-row gap-3">
-                                 {/* Choose Preset */}
-                                 <div className="flex-1">
-                                   <label className="text-[10px] font-black text-slate-400 block mb-1">اختر تمرين من المكتبة</label>
-                                   <select
-                                     value={task.metadata?.exercise_id || ''}
-                                     onChange={(e) => {
-                                       const val = e.target.value;
-                                       const newDays = [...days];
-                                       const currentTask = newDays[dayIndex].tasks[taskIndex];
-                                       if (!currentTask.metadata) currentTask.metadata = {};
-                                       
-                                       if (val === 'custom') {
-                                         currentTask.metadata = { exercise_id: 'custom' };
-                                       } else if (val) {
-                                         const found = presets.find(p => p.id === val);
-                                         if (found) {
-                                           currentTask.content = found.title;
-                                           currentTask.metadata = {
-                                             exercise_id: found.id,
-                                             category: found.category,
-                                             difficulty: found.difficulty,
-                                             duration: found.default_duration,
-                                             calories: found.default_calories,
-                                             muscle: found.muscle,
-                                             sets: found.default_sets,
-                                             reps: '12',
-                                             rest: '45s',
-                                             steps: found.steps,
-                                             mistakes: found.mistakes,
-                                             tips: found.tips,
-                                             image_url: found.image_url
-                                           };
-                                         }
-                                       }
-                                       setDays(newDays);
-                                     }}
-                                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-none"
-                                   >
-                                     <option value="">-- تمرين حر مخصص --</option>
-                                     {presets.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
-                                   </select>
-                                 </div>
-
-                                 {/* Target Muscle */}
-                                 <div className="w-full md:w-40">
-                                   <label className="text-[10px] font-black text-slate-400 block mb-1">العضلة المستهدفة</label>
-                                   <input
-                                     type="text"
-                                     placeholder="مثال: الفخذ"
-                                     value={task.metadata?.muscle || ''}
-                                     onChange={(e) => {
-                                       const newDays = [...days];
-                                       if (!newDays[dayIndex].tasks[taskIndex].metadata) newDays[dayIndex].tasks[taskIndex].metadata = {};
-                                       newDays[dayIndex].tasks[taskIndex].metadata.muscle = e.target.value;
-                                       setDays(newDays);
-                                     }}
-                                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold"
-                                   />
-                                 </div>
-                               </div>
-
-                               <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                                 {/* Sets & Reps */}
-                                 <div>
-                                   <label className="text-[10px] font-black text-slate-400 block mb-1">الجولات والتكرار</label>
-                                   <input
-                                     type="text"
-                                     placeholder="مثال: 3 جولات × 12 تكرار"
-                                     value={task.metadata?.sets || ''}
-                                     onChange={(e) => {
-                                       const newDays = [...days];
-                                       if (!newDays[dayIndex].tasks[taskIndex].metadata) newDays[dayIndex].tasks[taskIndex].metadata = {};
-                                       newDays[dayIndex].tasks[taskIndex].metadata.sets = e.target.value;
-                                       setDays(newDays);
-                                     }}
-                                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-center"
-                                   />
-                                 </div>
-
-                                 {/* Duration */}
-                                 <div>
-                                   <label className="text-[10px] font-black text-slate-400 block mb-1">المدة المقدرة</label>
-                                   <input
-                                     type="text"
-                                     placeholder="مثال: 15 min"
-                                     value={task.metadata?.duration || ''}
-                                     onChange={(e) => {
-                                       const newDays = [...days];
-                                       if (!newDays[dayIndex].tasks[taskIndex].metadata) newDays[dayIndex].tasks[taskIndex].metadata = {};
-                                       newDays[dayIndex].tasks[taskIndex].metadata.duration = e.target.value;
-                                       setDays(newDays);
-                                     }}
-                                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-center"
-                                   />
-                                 </div>
-
-                                 {/* Calories */}
-                                 <div>
-                                   <label className="text-[10px] font-black text-slate-400 block mb-1">السعرات المحروقة</label>
-                                   <input
-                                     type="text"
-                                     placeholder="مثال: 120 kcal"
-                                     value={task.metadata?.calories || ''}
-                                     onChange={(e) => {
-                                       const newDays = [...days];
-                                       if (!newDays[dayIndex].tasks[taskIndex].metadata) newDays[dayIndex].tasks[taskIndex].metadata = {};
-                                       newDays[dayIndex].tasks[taskIndex].metadata.calories = e.target.value;
-                                       setDays(newDays);
-                                     }}
-                                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-center"
-                                   />
-                                 </div>
-
-                                 {/* Rest */}
-                                 <div>
-                                   <label className="text-[10px] font-black text-slate-400 block mb-1">وقت الراحة</label>
-                                   <input
-                                     type="text"
-                                     placeholder="مثال: 45ث"
-                                     value={task.metadata?.rest || ''}
-                                     onChange={(e) => {
-                                       const newDays = [...days];
-                                       if (!newDays[dayIndex].tasks[taskIndex].metadata) newDays[dayIndex].tasks[taskIndex].metadata = {};
-                                       newDays[dayIndex].tasks[taskIndex].metadata.rest = e.target.value;
-                                       setDays(newDays);
-                                     }}
-                                     className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-center"
-                                   />
-                                 </div>
-                               </div>
-
-                               {/* Doctor tips */}
-                               <div>
-                                 <label className="text-[10px] font-black text-slate-400 block mb-1">تعليمات خاصة بالتمرين (اختياري)</label>
-                                 <textarea
-                                   placeholder="اكتب أي تعليمات أو نصائح إضافية للمريض هنا..."
-                                   value={task.metadata?.tips || ''}
-                                   onChange={(e) => {
-                                     const newDays = [...days];
-                                     if (!newDays[dayIndex].tasks[taskIndex].metadata) newDays[dayIndex].tasks[taskIndex].metadata = {};
-                                     newDays[dayIndex].tasks[taskIndex].metadata.tips = e.target.value;
-                                     setDays(newDays);
-                                   }}
-                                   className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold outline-none h-16 resize-none"
-                                 />
-                               </div>
-                             </div>
-                           )}
-                         </div>
-                       );
-                    })}
-                </div>
-
-                <button onClick={() => addTaskToDay(dayIndex)} className="mt-4 text-sm font-bold text-orange hover:bg-orange/5 px-4 py-2 rounded-xl transition-colors flex items-center gap-2">
-                    <Plus size={16}/> إضافة مهمة
-                </button>
-            </div>
-        ))}
-      </div>
-
-      {/* Footer Actions */}
-      <div className="mt-8 flex flex-col md:flex-row gap-4">
-        <button 
-            onClick={addDay}
-            className="flex-1 py-4 border-2 border-dashed border-gray-300 rounded-2xl text-gray-500 font-bold hover:border-forest hover:text-forest hover:bg-forest/5 transition-all flex justify-center items-center gap-2"
-        >
-            <Plus size={20} /> إضافة يوم جديد
-        </button>
-        
-        <Button className="flex-1 justify-center py-4 text-lg shadow-xl shadow-forest/20" onClick={handleSave} disabled={submitting}>
-            <Save size={24} className="ml-2" />
-            {submitting ? 'جاري حفظ التعديلات...' : 'حفظ التعديلات'}
-        </Button>
-      </div>
-
-      {/* Exercise Selection Modal */}
-      {isExModalOpen && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-[250] p-4 font-tajawal text-right" dir="rtl">
-          <div className="bg-white rounded-[2rem] shadow-2xl max-w-4xl w-full max-h-[85vh] overflow-hidden flex flex-col">
-            <div className="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50">
-              <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                <Dumbbell className="text-orange" size={22} /> اختر تمرين من مكتبة التمارين
-              </h3>
-              <button type="button" onClick={() => setIsExModalOpen(false)} className="bg-slate-200 hover:bg-slate-300 text-slate-600 p-1.5 rounded-xl"><X size={18} /></button>
-            </div>
-            
-            {/* Filters */}
-            <div className="p-4 bg-white border-b border-slate-100 flex flex-col sm:flex-row gap-3">
-              <div className="relative flex-1">
-                <Search className="absolute right-3 top-3 text-slate-400" size={16} />
-                <input 
-                  type="text" 
-                  placeholder="ابحث بالاسم أو العضلة..." 
-                  value={exSearch}
-                  onChange={e => setExSearch(e.target.value)}
-                  className="w-full pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none focus:border-forest"
-                />
+            <div className="flex items-center gap-2.5 bg-slate-100/80 px-3 py-1.5 rounded-2xl border border-slate-200/60 shrink-0">
+              <Avatar src={targetUser?.avatar_url ?? undefined} name={targetUser?.full_name ?? undefined} size="sm" />
+              <div>
+                <p className="text-[10px] font-bold text-slate-400">العميل الحالي</p>
+                <h4 className="text-xs font-extrabold text-slate-800 leading-tight">{targetUser?.full_name}</h4>
               </div>
-              <select 
-                value={exBodyPart} 
-                onChange={e => setExBodyPart(e.target.value)}
-                className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none"
-              >
-                <option value="">عضلة الجسم (الكل)</option>
-                <option value="الصدر">الصدر</option>
-                <option value="الظهر">الظهر</option>
-                <option value="الساقين">الساقين</option>
-                <option value="الأكتاف">الأكتاف</option>
-                <option value="الجذع">الجذع/البطن</option>
-              </select>
-              <select 
-                value={exDifficulty} 
-                onChange={e => setExDifficulty(e.target.value)}
-                className="p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold outline-none"
-              >
-                <option value="">الصعوبة (الكل)</option>
-                <option value="BEGINNER">مبتدئ</option>
-                <option value="INTERMEDIATE">متوسط</option>
-                <option value="ADVANCED">متقدم</option>
-              </select>
             </div>
 
-            {/* List */}
-            <div className="p-6 overflow-y-auto flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {presets
-                .filter(p => {
-                  const matchesSearch = p.title.toLowerCase().includes(exSearch.toLowerCase()) || p.muscle.toLowerCase().includes(exSearch.toLowerCase());
-                  const matchesBodyPart = !exBodyPart || p.body_part === exBodyPart;
-                  const matchesDifficulty = !exDifficulty || p.difficulty === exDifficulty;
-                  return matchesSearch && matchesBodyPart && matchesDifficulty;
-                })
-                .map(p => (
-                  <div 
-                    key={p.id} 
-                    onClick={() => selectExerciseForTask(p)}
-                    className="p-4 bg-slate-50 border border-slate-200 rounded-2xl hover:border-orange hover:bg-orange/5 cursor-pointer transition-all flex gap-3 items-center"
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="font-bold text-lg text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-emerald-600 focus:outline-none px-2 py-0.5 flex-1 transition-colors"
+              placeholder="عنوان النظام الغذائي للعميل..."
+            />
+          </div>
+
+          {/* Header Action Buttons */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsTemplateLibraryModalOpen(true)}
+              className="flex items-center gap-1.5 px-4 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 rounded-xl text-xs font-bold transition-all shadow-xs active:scale-98"
+            >
+              <BookOpen size={16} />
+              📚 استخدام Template من المكتبة
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsPreviewModalOpen(true)}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors"
+            >
+              <Eye size={15} /> المعاينة
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={submitting}
+              className="flex items-center gap-1.5 px-5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold transition-all shadow-sm active:scale-98"
+            >
+              <Save size={15} /> {submitting ? 'جاري التعديل...' : '💾 حفظ التعديلات'}
+            </button>
+          </div>
+
+        </div>
+      </header>
+
+      {/* Editor Main Content Area */}
+      <main className="flex-1 overflow-y-auto p-6 scrollbar-thin scrollbar-thumb-slate-200">
+        <div className="max-w-5xl mx-auto space-y-6">
+
+          {/* Calendar Days Selector Bar */}
+          <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-col gap-3">
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-800">
+                  اليوم {toArabicNumeral(activeDayNum)} من {toArabicNumeral(days.length)}
+                </span>
+                {activeDayObject?.isFreeDay && (
+                  <span className="px-2 py-0.5 bg-amber-100 text-amber-800 font-bold rounded-lg text-[10px] flex items-center gap-1 border border-amber-200">
+                    <Gift size={12} /> يوم فري (Cheat Day)
+                  </span>
+                )}
+              </div>
+
+              {/* Day Controls */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleFreeDay(currentDayIndex)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    activeDayObject?.isFreeDay
+                      ? 'bg-amber-500 text-white shadow-xs'
+                      : 'bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200/70'
+                  }`}
+                >
+                  <Gift size={14} />
+                  {activeDayObject?.isFreeDay ? 'إلغاء اليوم الفري' : '🍕 يوم فري (Free Day)'}
+                </button>
+
+                {days.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteCurrentDay}
+                    className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl text-xs font-bold transition-colors flex items-center gap-1 border border-rose-200/60"
                   >
-                    <img src={p.image_url} alt="" className="w-14 h-14 rounded-xl object-cover" />
-                    <div className="flex-1">
-                      <h4 className="text-sm font-black text-slate-800">{p.title}</h4>
-                      <p className="text-[10px] text-slate-400 font-bold mt-0.5">{p.muscle} • {p.equipment}</p>
+                    <Trash2 size={13} /> حذف اليوم
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Day Numeric Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+              {days.map((d, idx) => {
+                const dayNum = idx + 1;
+                const active = activeDayNum === dayNum;
+                const isFree = d.isFreeDay;
+
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setActiveDayNum(dayNum)}
+                    className={`w-10 h-10 rounded-xl font-bold text-sm transition-all flex items-center justify-center shrink-0 relative ${
+                      active
+                        ? 'bg-emerald-700 text-white shadow-sm scale-105 ring-2 ring-emerald-700/20'
+                        : isFree
+                        ? 'bg-amber-100 text-amber-900 border border-amber-300 font-extrabold'
+                        : 'bg-slate-50 text-slate-700 border border-slate-200/80 hover:bg-slate-100'
+                    }`}
+                  >
+                    {toArabicNumeral(dayNum)}
+                    {isFree && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-amber-500 rounded-full border-2 border-white"></span>}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={handleAddDay}
+                className="w-10 h-10 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/60 font-bold text-lg flex items-center justify-center transition-all shrink-0"
+                title="إضافة يوم جديد"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          {/* FREE DAY BANNER */}
+          {activeDayObject?.isFreeDay && (
+            <div className="bg-gradient-to-r from-amber-500 to-amber-600 text-white p-5 rounded-2xl shadow-sm space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-base flex items-center gap-2">
+                  <Gift size={20} /> 🎉 هذا اليوم عبارة عن يوم فري (Cheat Day)!
+                </h3>
+                <span className="text-xs bg-white/20 px-2.5 py-0.5 rounded-full font-bold">وجبة مفتوحة</span>
+              </div>
+              <p className="text-xs text-amber-100 leading-relaxed">
+                ملاحظات اليوم الفري:
+              </p>
+              <input
+                type="text"
+                value={activeDayObject.freeDayNotes || ''}
+                onChange={(e) => handleUpdateFreeDayNotes(currentDayIndex, e.target.value)}
+                placeholder="مثال: وجبة غداء واحدة مفتوحة..."
+                className="w-full px-3.5 py-2 bg-white/10 border border-white/20 rounded-xl text-xs text-white placeholder-amber-200 focus:outline-none focus:bg-white/20"
+              />
+            </div>
+          )}
+
+          {/* MEALS LIST FOR ACTIVE DAY */}
+          <div className="space-y-5">
+            {(activeDayObject?.meals || []).map((meal, mealIdx) => {
+              const mealCfg = MEAL_TYPES_CONFIG.find(m => m.type === meal.type) || {
+                type: meal.type,
+                title: 'وجبة إضافية',
+                icon: '🍲'
+              };
+              const nonFreeCount = (meal.foods || []).filter(f => f.trim()).length;
+              const isFirstMeal = mealIdx === 0;
+              const isLastMeal = mealIdx === (activeDayObject?.meals?.length || 1) - 1;
+
+              return (
+                <div key={meal.type} className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs space-y-4">
+                  
+                  {/* Meal Header */}
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                    <div className="flex items-center gap-2 font-bold text-sm text-slate-800">
+                      <span className="text-lg">{mealCfg.icon}</span>
+                      <span>{mealCfg.title}</span>
+                      <span className="text-xs text-slate-400 font-normal">
+                        ({nonFreeCount} أكلات في الوجبة)
+                      </span>
                     </div>
-                    <span className="text-[10px] bg-white border border-slate-200 text-slate-500 font-black px-2.5 py-1 rounded-lg">اختر</span>
+
+                    {/* Meal Controls */}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleMoveMealUp(currentDayIndex, mealIdx)}
+                        disabled={isFirstMeal}
+                        className={`p-1.5 rounded-lg border transition-colors ${
+                          isFirstMeal
+                            ? 'text-slate-200 border-slate-100 cursor-not-allowed'
+                            : 'text-slate-600 bg-slate-50 hover:bg-slate-100 border-slate-200'
+                        }`}
+                        title="تحريك لأعلى"
+                      >
+                        <ChevronUp size={14} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleMoveMealDown(currentDayIndex, mealIdx)}
+                        disabled={isLastMeal}
+                        className={`p-1.5 rounded-lg border transition-colors ${
+                          isLastMeal
+                            ? 'text-slate-200 border-slate-100 cursor-not-allowed'
+                            : 'text-slate-600 bg-slate-50 hover:bg-slate-100 border-slate-200'
+                        }`}
+                        title="تحريك لأسفل"
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMealFromDay(currentDayIndex, meal.type)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors mr-1"
+                        title="حذف الوجبة"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Food Rows */}
+                  <div className="space-y-2">
+                    {meal.foods.map((foodText, fIdx) => (
+                      <div
+                        key={fIdx}
+                        className="group flex items-center justify-between gap-3 bg-slate-50 hover:bg-slate-100/80 px-4 py-2 rounded-xl border border-slate-200/60 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 flex-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0"></span>
+                          <input
+                            type="text"
+                            value={foodText}
+                            onChange={(e) => handleUpdateFoodText(currentDayIndex, mealIdx, fIdx, e.target.value)}
+                            className="flex-1 bg-transparent text-xs font-semibold text-slate-800 focus:outline-none focus:border-b focus:border-emerald-600 py-1"
+                            placeholder="اكتب اسم الأكلة هنا..."
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFoodRow(currentDayIndex, mealIdx, fIdx)}
+                          className="text-slate-300 group-hover:text-rose-500 transition-colors p-1"
+                          title="حذف الصنف"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleAddFoodRowToMeal(currentDayIndex, mealIdx)}
+                    className="w-full py-2.5 bg-slate-50 hover:bg-emerald-50/60 text-slate-600 hover:text-emerald-800 border border-dashed border-slate-300 hover:border-emerald-300 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-1.5"
+                  >
+                    <Plus size={15} /> إضافة أكلة داخل الوجبة
+                  </button>
+                </div>
+              );
+            })}
+
+            <div className="relative">
+              <div className="grid grid-cols-3 md:grid-cols-6 gap-2 bg-white p-3 rounded-2xl border border-slate-200/80">
+                {MEAL_TYPES_CONFIG.map(m => (
+                  <button
+                    key={m.type}
+                    type="button"
+                    onClick={() => handleAddMealToDay(currentDayIndex, m.type)}
+                    className="p-2 bg-slate-50 hover:bg-emerald-50 text-slate-800 hover:text-emerald-900 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-colors border border-slate-200/60"
+                  >
+                    <span>{m.icon}</span>
+                    <span>+ {m.title}</span>
+                  </button>
                 ))}
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </main>
+
+      {/* Template Library Selector Modal */}
+      {isTemplateLibraryModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+            
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl">
+                  <BookOpen size={20} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-slate-800">اختيار Template من المكتبة 📚</h3>
+                  <p className="text-xs text-slate-400 font-medium">سيتم نسخ الوجبات والأيام لتعديل خطة {targetUser?.full_name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTemplateLibraryModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="relative">
+                <input
+                  type="text"
+                  placeholder="البحث بالاسم أو التصنيف..."
+                  value={librarySearch}
+                  onChange={(e) => setLibrarySearch(e.target.value)}
+                  className="w-full pl-8 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-emerald-600"
+                />
+                <Search className="absolute right-3 top-3 text-slate-400" size={15} />
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                {PRESET_CATEGORIES.map(cat => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setLibraryCategory(cat)}
+                    className={`px-3 py-1 rounded-xl text-xs font-bold border shrink-0 transition-colors ${
+                      libraryCategory === cat
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3 p-1 scrollbar-thin scrollbar-thumb-slate-200">
+              {libraryLoading ? (
+                <div className="flex items-center justify-center h-40 text-slate-400">
+                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-700"></div>
+                </div>
+              ) : libraryTemplates.length === 0 ? (
+                <div className="text-center py-12 text-slate-400 font-medium text-xs">
+                  لا توجد قوالب مطابقة للبحث في المكتبة.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {libraryTemplates.map(tpl => (
+                    <div
+                      key={tpl.id}
+                      onClick={() => handleSelectTemplateFromLibrary(tpl.id)}
+                      className="p-4 bg-slate-50 hover:bg-emerald-50/70 border border-slate-200 hover:border-emerald-500 rounded-2xl cursor-pointer transition-all space-y-2 group shadow-2xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <h4 className="font-bold text-xs text-slate-800 group-hover:text-emerald-950 line-clamp-1">
+                          {tpl.name}
+                        </h4>
+                        <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-extrabold rounded-md shrink-0">
+                          استخدام ↵
+                        </span>
+                      </div>
+
+                      <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed">
+                        {tpl.description || 'لا يوجد وصف خاص.'}
+                      </p>
+
+                      <div className="flex items-center gap-2 pt-1 font-bold text-[10px] text-slate-400">
+                        <span className="bg-white px-2 py-0.5 rounded border border-slate-200 text-slate-700">
+                          {tpl.days_count} يوم
+                        </span>
+                        <span className="bg-white px-2 py-0.5 rounded border border-slate-200 text-slate-700">
+                          {tpl.category}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* Client Mobile App Preview Modal */}
+      {isPreviewModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 rounded-[40px] max-w-sm w-full p-4 shadow-2xl flex flex-col border-4 border-slate-800 relative">
+            <div className="w-24 h-4 bg-slate-800 rounded-b-xl mx-auto mb-3"></div>
+
+            <div className="bg-slate-50 rounded-[30px] overflow-hidden flex flex-col h-[600px] text-right">
+              <div className="bg-emerald-700 text-white p-4 text-center">
+                <span className="text-xs font-bold block opacity-80 mb-0.5">تعديل برنامج التغذية اليومي</span>
+                <h3 className="font-bold text-sm truncate">{title || 'النظام الغذائي'}</h3>
+              </div>
+
+              <div className="flex gap-1.5 p-2 bg-white border-b border-slate-200 overflow-x-auto scrollbar-none">
+                {days.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setActiveDayNum(idx + 1)}
+                    className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
+                      activeDayNum === idx + 1 ? 'bg-emerald-700 text-white' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    اليوم {toArabicNumeral(idx + 1)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                {activeDayObject?.isFreeDay && (
+                  <div className="bg-amber-500 text-white p-3 rounded-2xl text-center shadow-xs">
+                    <span className="font-bold text-xs block mb-1">🎉 هذا اليوم فري (Cheat Day)</span>
+                    <p className="text-[11px] text-amber-100">{activeDayObject.freeDayNotes || 'وجبة مفتوحة بحرية'}</p>
+                  </div>
+                )}
+
+                {activeDayObject?.meals.map(meal => {
+                  const mealCfg = MEAL_TYPES_CONFIG.find(m => m.type === meal.type) || {
+                    type: meal.type,
+                    title: 'وجبة إضافية',
+                    icon: '🍲'
+                  };
+                  const nonFreeFoods = meal.foods.filter(f => f.trim());
+                  return (
+                    <div key={meal.type} className="bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+                      <div className="font-bold text-xs text-slate-800 mb-2 flex items-center gap-1.5 pb-1 border-b border-slate-100">
+                        <span>{mealCfg.icon}</span>
+                        <span>{mealCfg.title}</span>
+                      </div>
+                      {nonFreeFoods.length === 0 ? (
+                        <p className="text-[11px] text-slate-400 italic">لا توجد أطعمة مسجلة.</p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {nonFreeFoods.map((foodText, fIdx) => (
+                            <li key={fIdx} className="text-xs text-slate-700 flex items-center gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                              <span>{foodText}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="p-3 bg-white border-t border-slate-200 text-center">
+                <button
+                  type="button"
+                  onClick={() => setIsPreviewModalOpen(false)}
+                  className="w-full py-2 bg-slate-100 text-slate-700 rounded-xl font-bold text-xs"
+                >
+                  إغلاق المعاينة
+                </button>
+              </div>
+
             </div>
           </div>
         </div>
       )}
+
     </div>
   );
 };

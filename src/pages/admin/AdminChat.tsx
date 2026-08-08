@@ -82,6 +82,75 @@ const AdminChat: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // ── Persistent Chat State Effects ──
+  useEffect(() => {
+    const cached = sessionStorage.getItem('healix_chat_view_mode');
+    if (cached === 'admin' || cached === 'doctor') {
+      setViewMode(cached);
+    }
+  }, []);
+
+  useEffect(() => {
+    sessionStorage.setItem('healix_chat_view_mode', viewMode);
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (selectedItem) {
+      sessionStorage.setItem('healix_chat_selected_item_id', selectedItem.id);
+    } else {
+      sessionStorage.removeItem('healix_chat_selected_item_id');
+    }
+  }, [selectedItem]);
+
+  useEffect(() => {
+    if (selectedInquiry) {
+      sessionStorage.setItem('healix_chat_selected_inquiry_id', selectedInquiry.id);
+    } else {
+      sessionStorage.removeItem('healix_chat_selected_inquiry_id');
+    }
+  }, [selectedInquiry]);
+
+  useEffect(() => {
+    if (sidebarItems.length > 0 && !selectedItem) {
+      const cachedId = sessionStorage.getItem('healix_chat_selected_item_id');
+      if (cachedId) {
+        const item = sidebarItems.find(i => i.id === cachedId);
+        if (item) setSelectedItem(item);
+      }
+    }
+  }, [sidebarItems, selectedItem]);
+
+  useEffect(() => {
+    if (inquiries.length > 0 && !selectedInquiry) {
+      const cachedId = sessionStorage.getItem('healix_chat_selected_inquiry_id');
+      if (cachedId) {
+        const inquiry = inquiries.find(i => i.id === cachedId);
+        if (inquiry) setSelectedInquiry(inquiry);
+      }
+    }
+  }, [inquiries, selectedInquiry]);
+
+  const activeId = selectedItem?.id || selectedInquiry?.id;
+
+  useEffect(() => {
+    if (activeId) {
+      const draft = sessionStorage.getItem(`healix_chat_draft_${activeId}`);
+      setNewMessage(draft || '');
+    } else {
+      setNewMessage('');
+    }
+  }, [activeId]);
+
+  useEffect(() => {
+    if (activeId) {
+      if (newMessage) {
+        sessionStorage.setItem(`healix_chat_draft_${activeId}`, newMessage);
+      } else {
+        sessionStorage.removeItem(`healix_chat_draft_${activeId}`);
+      }
+    }
+  }, [newMessage, activeId]);
+
   // ══════════════════════════════════════════════════════════
   // ADMIN MODE — CUSTOMERS TAB (flat messages, original approach)
   // ══════════════════════════════════════════════════════════

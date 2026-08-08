@@ -21,25 +21,39 @@ const DoctorDashboard: React.FC = () => {
     const fetchDashboardData = async () => {
       setLoading(true);
       try {
-        // 1. إجمالي العملاء
-        const { count: total } = await supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'client');
-        
-        // 2. المشتركين النشطين
-        const { count: active } = await supabase.from('profiles').select('*', { count: 'exact', head: true }).eq('subscription_status', 'active');
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return;
 
-        // 3. عملاء نشطين بدون نظام (محتاجين اهتمام فوري)
+        // 1. إجمالي العملاء المحولين لهذا الدكتور
+        const { count: total } = await supabase
+          .from('profiles')
+          .select('*', { count: 'exact', head: true })
+          .eq('role', 'client')
+          .eq('assigned_doctor_id', user.id);
+        
+        // 2. المشتركين النشطين المحولين لهذا الدكتور
+        const { count: active } = await supabase
+          .from('profiles')
+          .select('*', { count: 'exact', head: true })
+          .eq('role', 'client')
+          .eq('subscription_status', 'active')
+          .eq('assigned_doctor_id', user.id);
+
+        // 3. عملاء نشطين بدون نظام (محتاجين اهتمام فوري من الدكتور)
         const { data: activeUsers } = await supabase
           .from('profiles')
           .select('id, plans(id)')
           .eq('role', 'client')
-          .eq('subscription_status', 'active');
+          .eq('subscription_status', 'active')
+          .eq('assigned_doctor_id', user.id);
         const noPlanCount = activeUsers?.filter(u => !u.plans || u.plans.length === 0).length || 0;
 
-        // 4. أحدث 5 عملاء انضموا
+        // 4. أحدث 5 عملاء محولين لهذا الدكتور
         const { data: latest } = await supabase
           .from('profiles')
           .select('id, full_name, created_at, subscription_status')
           .eq('role', 'client')
+          .eq('assigned_doctor_id', user.id)
           .order('created_at', { ascending: false })
           .limit(5);
 
@@ -47,7 +61,7 @@ const DoctorDashboard: React.FC = () => {
           total: total || 0,
           active: active || 0,
           noPlan: noPlanCount,
-          expiringSoon: 0 // ممكن نطورها لاحقاً بحسبة التواريخ
+          expiringSoon: 0
         });
         setRecentClients(latest || []);
       } catch (err) {

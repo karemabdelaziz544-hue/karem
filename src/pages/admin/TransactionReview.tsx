@@ -14,8 +14,15 @@ type PaymentRequest = {
   receipt_url: string | null;
   renewal_metadata: any;
   created_at: string | null;
-  updated_at: string | null;
-  profiles: {
+  reviewed_at: string | null;
+  rejection_reason: string | null;
+  // Flat fields from admin_payment_requests_view (joined from profiles)
+  full_name: string | null;
+  email: string | null;
+  avatar_url: string | null;
+  phone: string | null;
+  // Legacy nested field (kept for backwards compat)
+  profiles?: {
     full_name: string | null;
     email: string | null;
     avatar_url: string | null;
@@ -24,9 +31,18 @@ type PaymentRequest = {
 };
 
 const AdminPayments: React.FC = () => {
-  const [requests, setRequests] = useState<PaymentRequest[]>([]);
+  // Stale-While-Revalidate (SWR) cache initialization
+  const [requests, setRequests] = useState<PaymentRequest[]>(() => {
+    const cached = sessionStorage.getItem('healix_admin_payments');
+    return cached ? JSON.parse(cached) : [];
+  });
+  
+  const [loading, setLoading] = useState(() => {
+    const cached = sessionStorage.getItem('healix_admin_payments');
+    return !cached;
+  });
+
   const [activeTab, setActiveTab] = useState<'pending' | 'history'>('pending');
-  const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   // 👇 متغيرات المودال
@@ -37,17 +53,23 @@ const AdminPayments: React.FC = () => {
   }>({ isOpen: false, action: null, request: null });
 
   const fetchRequests = async () => {
-    setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('payment_requests')
-        .select('*, profiles!payment_requests_user_id_fkey(full_name, email, avatar_url, phone)')
+      // Use admin_payment_requests_view which has profiles joined server-side
+      // This avoids PostgREST FK name issues and RLS join problems
+      sessionStorage.removeItem('healix_admin_payments');
+      const { data, error } = await (supabase as any)
+        .from('admin_payment_requests_view')
+        .select('*')
         .order('created_at', { ascending: false });
 
+      console.log('[TransactionReview] fetchRequests:', { count: data?.length, error });
+
       if (error) throw error;
-      setRequests(data || []);
+      const requestsData: PaymentRequest[] = (data || []) as PaymentRequest[];
+      setRequests(requestsData);
+      sessionStorage.setItem('healix_admin_payments', JSON.stringify(requestsData));
     } catch (error) {
-      console.error(error);
+      console.error('[TransactionReview] fetchRequests error:', error);
       toast.error("فشل تحميل الطلبات");
     } finally {
       setLoading(false);
@@ -178,10 +200,10 @@ const handleViewReceipt = async (pathOrUrl: string) => {
                   <tr key={req.id} className="hover:bg-gray-50 transition-colors">
                     <td className="p-4">
                       <div className="flex items-center gap-3">
-                        <Avatar src={req.profiles?.avatar_url ?? undefined} name={req.profiles?.full_name ?? undefined} size="sm" />
+                        <Avatar src={(req.avatar_url ?? req.profiles?.avatar_url) ?? undefined} name={(req.full_name ?? req.profiles?.full_name) ?? undefined} size="sm" />
                         <div>
-                          <div className="font-bold text-gray-800 text-sm">{req.profiles?.full_name}</div>
-                          <div className="text-[10px] text-gray-400">{req.profiles?.phone}</div>
+                          <div className="font-bold text-gray-800 text-sm">{req.full_name ?? req.profiles?.full_name ?? '—'}</div>
+                          <div className="text-[10px] text-gray-400">{req.phone ?? req.profiles?.phone ?? req.email ?? req.profiles?.email ?? ''}</div>
                         </div>
                       </div>
                     </td>

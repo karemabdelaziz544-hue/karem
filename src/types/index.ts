@@ -11,7 +11,9 @@ export type Profile = Omit<Tables<'profiles'>, 'role' | 'is_onboarded'> & {
   is_onboarded?: boolean | null;
 };
 
-export type Plan = Tables<'plans'>;
+export type Plan = Tables<'plans'> & {
+  duration_days?: number | null;
+};
 export type PlanTask = Tables<'plan_tasks'>;
 export type PaymentRequest = Tables<'payment_requests'>;
 export type PricingPlan = Tables<'pricing_plans'>;

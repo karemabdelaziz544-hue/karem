@@ -46,6 +46,12 @@ const DoctorChat = React.lazy(() => import('./pages/doctor/DoctorChat'));
 
 // -- صفحات الإدارة --
 const AdminOverview = React.lazy(() => import('./pages/admin/AdminOverview'));
+const SystemHealth = React.lazy(() => import('./pages/admin/SystemHealth'));
+const AuditLogs = React.lazy(() => import('./pages/admin/AuditLogs'));
+const AIUsageDashboard = React.lazy(() => import('./pages/admin/AIUsageDashboard'));
+const ActivityHistory = React.lazy(() => import('./pages/admin/ActivityHistory'));
+const NotificationQueueDashboard = React.lazy(() => import('./pages/admin/NotificationQueueDashboard'));
+const FeatureFlags = React.lazy(() => import('./pages/admin/FeatureFlags'));
 const ClientsPage = React.lazy(() => import('./pages/admin/ClientsPage'));
 const ClientDetails = React.lazy(() => import('./pages/admin/ClientDetails'));
 const CreatePlan = React.lazy(() => import('./pages/admin/CreatePlan'));
@@ -63,6 +69,7 @@ const ManageFeedback = React.lazy(() => import('./pages/admin/ManageFeedback'));
 const ClientPerformance = React.lazy(() => import('./pages/admin/ClientPerformance'));
 const HomeEditor = React.lazy(() => import('./pages/admin/HomeEditor'));
 const ExerciseLibrary = React.lazy(() => import('./pages/admin/ExerciseLibrary'));
+const NutritionTemplates = React.lazy(() => import('./pages/admin/NutritionTemplates'));
 
 
 const RedirectIfAuthenticated = ({ children }: { children: React.ReactNode }) => {
@@ -118,17 +125,9 @@ const AppContent: React.FC = () => {
               <Route path="/login" element={<RedirectIfAuthenticated><Login /></RedirectIfAuthenticated>} />
               <Route path="/signup" element={<RedirectIfAuthenticated><Signup /></RedirectIfAuthenticated>} />
 
-              {/* نظام العميل */}
+              {/* نظام العميل - شاشة واحدة فقط بدون القائمة الجانبية */}
               <Route element={<ProtectedRoute allowedRoles={['client']} />}>
-                <Route path="/dashboard" element={<ClientLayout />}>
-                  <Route index element={<Dashboard />} />
-                  <Route path="history" element={<History />} />
-                  <Route path="medical-records" element={<MedicalRecords />} />
-                  <Route path="support" element={<Support />} />
-                  <Route path="subscriptions" element={<Subscriptions />} />
-                  <Route path="family" element={<MainAccountOnly><FamilyMembers /></MainAccountOnly>} />
-                  <Route path="settings" element={<Settings />} />
-                </Route>
+                <Route path="/dashboard/*" element={<Dashboard />} />
               </Route>
 
                {/* نظام الطبيب */}
@@ -142,33 +141,41 @@ const AppContent: React.FC = () => {
                    <Route path="plans/new/:userId" element={<CreatePlan />} />
                    <Route path="plans/edit/:planId" element={<EditPlan />} />
                    <Route path="exercises" element={<ExerciseLibrary />} />
+                   <Route path="nutrition-templates" element={<NutritionTemplates />} />
                  </Route>
                </Route>
  
                {/* نظام الإدارة */}
-               <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
-                 <Route path="/admin" element={<AdminLayout />}>
-                   <Route index element={<AdminOverview />} />
-                   <Route path="clients" element={<ClientsPage />} />
-                   <Route path="performance" element={<ClientPerformance />} />
-                   <Route path="clients/:id" element={<ClientDetails />} />
-                   <Route path="plans" element={<PlansPage />} />
-                   <Route path="plans/new/:userId" element={<CreatePlan />} />
-                   <Route path="plans/edit/:planId" element={<EditPlan />} />
-                   <Route path="chat" element={<AdminChat />} />
-                   <Route path="transactions" element={<TransactionReview />} />
-                   <Route path="feedback" element={<ManageFeedback />} />
-                   <Route path="events" element={<ManageEvents />} />
-                   <Route path="home-editor" element={<HomeEditor />} />
-                   <Route path="events/:id" element={<EventDetailsPage />} />
-                   <Route path="event-bookings" element={<EventBookings />} />
-                   <Route path="blog" element={<ManageBlog />} />
-                   <Route path="blog/new" element={<WriteArticle />} />
-                   <Route path="promocodes" element={<ManagePromoCodes />} />
-                   <Route path="settings" element={<Settings />} />
-                   <Route path="exercises" element={<ExerciseLibrary />} />
-                 </Route>
-               </Route>
+                <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
+                  <Route path="/admin" element={<AdminLayout />}>
+                    <Route index element={<AdminOverview />} />
+                    <Route path="system-health" element={<SystemHealth />} />
+                    <Route path="audit-logs" element={<AuditLogs />} />
+                    <Route path="ai-usage" element={<AIUsageDashboard />} />
+                    <Route path="activity-history" element={<ActivityHistory />} />
+                    <Route path="notifications-queue" element={<NotificationQueueDashboard />} />
+                    <Route path="feature-flags" element={<FeatureFlags />} />
+                    <Route path="clients" element={<ClientsPage />} />
+                    <Route path="performance" element={<ClientPerformance />} />
+                    <Route path="clients/:id" element={<ClientDetails />} />
+                    <Route path="plans" element={<PlansPage />} />
+                    <Route path="plans/new/:userId" element={<CreatePlan />} />
+                    <Route path="plans/edit/:planId" element={<EditPlan />} />
+                    <Route path="chat" element={<AdminChat />} />
+                    <Route path="transactions" element={<TransactionReview />} />
+                    <Route path="feedback" element={<ManageFeedback />} />
+                    <Route path="events" element={<ManageEvents />} />
+                    <Route path="home-editor" element={<HomeEditor />} />
+                    <Route path="events/:id" element={<EventDetailsPage />} />
+                    <Route path="event-bookings" element={<EventBookings />} />
+                    <Route path="blog" element={<ManageBlog />} />
+                    <Route path="blog/new" element={<WriteArticle />} />
+                    <Route path="promocodes" element={<ManagePromoCodes />} />
+                    <Route path="settings" element={<Settings />} />
+                    <Route path="exercises" element={<ExerciseLibrary />} />
+                    <Route path="nutrition-templates" element={<NutritionTemplates />} />
+                  </Route>
+                </Route>
 
               {/* صفحة 404 بديلة */}
               <Route path="*" element={<Navigate to="/" replace />} />

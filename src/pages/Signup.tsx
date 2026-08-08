@@ -90,16 +90,17 @@ const Signup: React.FC = () => {
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
+        dir="rtl"
         className="bg-white p-8 md:p-10 rounded-3xl shadow-2xl border border-sage/30 w-full max-w-lg relative z-10 text-right"
       >
-        <div className="flex justify-center mb-6">
-          <Link to="/">
-            <Logo className="h-14 w-14 shadow-lg rounded-2xl" />
+        <div className="w-full text-right mb-6">
+          <Link to="/" className="inline-block">
+            <Logo className="h-14 w-14" noBackground={true} />
           </Link>
         </div>
 
-        <h2 className="text-3xl font-extrabold text-forest mb-2 text-center">انضم لعائلة هيليكس</h2>
-        <p className="text-gray-500 text-center mb-8 font-medium">ابدأ رحلة صحية جديدة ومخصصة لك</p>
+        <h2 className="text-3xl font-extrabold text-forest mb-2 text-right w-full">انضم لعائلة هيليكس</h2>
+        <p className="text-gray-500 text-right mb-8 font-medium w-full">ابدأ رحلة صحية جديدة ومخصصة لك</p>
 
         <form onSubmit={handleSignup} className="space-y-4">
           <Input
@@ -123,24 +124,14 @@ const Signup: React.FC = () => {
           />
 
           <div className="grid grid-cols-2 gap-4">
-            <Input
-              label="رقم الهاتف"
-              name="phone"
-              type="tel"
-              placeholder="01xxxxxxxxx"
-              value={formData.phone}
-              onChange={handleChange}
-              required
-            />
-
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 text-right">
               <label className="text-sm font-bold text-gray-700">النوع</label>
               <div className="relative">
                 <select
                   name="gender"
                   value={formData.gender}
                   onChange={handleChange}
-                  className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-forest focus:ring-2 focus:ring-forest/20 outline-none transition-all bg-gray-50 appearance-none cursor-pointer"
+                  className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-forest focus:ring-2 focus:ring-forest/20 outline-none transition-all bg-gray-50 appearance-none cursor-pointer text-right"
                 >
                   <option value="male">ذكر</option>
                   <option value="female">أنثى</option>
@@ -150,6 +141,16 @@ const Signup: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            <Input
+              label="رقم الهاتف"
+              name="phone"
+              type="tel"
+              placeholder="01xxxxxxxxx"
+              value={formData.phone}
+              onChange={handleChange}
+              required
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -180,7 +181,7 @@ const Signup: React.FC = () => {
           </div>
         </form>
 
-        <div className="mt-6 text-center text-forest font-medium text-sm">
+        <div className="mt-6 text-right text-forest font-medium text-sm">
           لديك حساب بالفعل؟{' '}
           <Link to="/login" className="text-orange font-bold hover:underline">
             سجل دخولك

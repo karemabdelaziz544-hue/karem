@@ -10,16 +10,33 @@ import Avatar from '../../components/Avatar';
 
 const AdminOverview: React.FC = () => {
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState({
-    totalIncome: 0,
-    activeUsers: 0,
-    pendingRequests: 0,
-    dailyCompliance: 0,
-    totalClients: 0
+  
+  // Stale-While-Revalidate (SWR) cache initialization
+  const [stats, setStats] = useState(() => {
+    const cached = sessionStorage.getItem('healix_admin_stats');
+    return cached ? JSON.parse(cached).stats : {
+      totalIncome: 0,
+      activeUsers: 0,
+      pendingRequests: 0,
+      dailyCompliance: 0,
+      totalClients: 0
+    };
   });
-  const [expiringSoon, setExpiringSoon] = useState<Profile[]>([]);
-  const [chartData, setChartData] = useState<{ name: string; users: number }[]>([]);
+  
+  const [expiringSoon, setExpiringSoon] = useState<Profile[]>(() => {
+    const cached = sessionStorage.getItem('healix_admin_stats');
+    return cached ? JSON.parse(cached).expiringSoon : [];
+  });
+  
+  const [chartData, setChartData] = useState<{ name: string; users: number }[]>(() => {
+    const cached = sessionStorage.getItem('healix_admin_stats');
+    return cached ? JSON.parse(cached).chartData : [];
+  });
+
+  const [loading, setLoading] = useState(() => {
+    const cached = sessionStorage.getItem('healix_admin_stats');
+    return !cached;
+  });
 
   useEffect(() => {
     fetchStats();
@@ -72,15 +89,24 @@ const AdminOverview: React.FC = () => {
         users: monthlyGrowth[key]
       }));
 
-      setStats({
+      const newStats = {
         totalIncome,
         activeUsers: profiles?.filter(p => p.subscription_status === 'active').length || 0,
         pendingRequests: pendingCount || 0,
         dailyCompliance: complianceRate > 100 ? 100 : complianceRate,
         totalClients: profiles?.length || 0
-      });
+      };
+
+      setStats(newStats);
       setExpiringSoon(expiring);
       setChartData(chart);
+
+      // Save to sessionStorage cache
+      sessionStorage.setItem('healix_admin_stats', JSON.stringify({
+        stats: newStats,
+        expiringSoon: expiring,
+        chartData: chart
+      }));
 
     } catch (err) {
       console.error(err);

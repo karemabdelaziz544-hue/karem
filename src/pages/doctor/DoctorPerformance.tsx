@@ -38,12 +38,16 @@ const DoctorPerformance: React.FC = () => {
       };
       const today = getLocalDateString();
 
-      // 1. جلب العملاء مع تفاصيل الخطط
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+
+      // 1. جلب العملاء المحولين لهذا الدكتور فقط مع تفاصيل الخطط
       const { data: profiles } = await supabase
         .from('profiles')
-        .select(`id, full_name, avatar_url, plans (id, created_at)`)
+        .select(`id, full_name, avatar_url, plans (id, created_at, start_date)`)
         .eq('role', 'client')
-        .eq('subscription_status', 'active');
+        .eq('subscription_status', 'active')
+        .eq('assigned_doctor_id', user.id);
 
       // 2. جلب سجلات إنجاز اليوم فقط
       const { data: todayLogs } = await supabase
@@ -51,23 +55,42 @@ const DoctorPerformance: React.FC = () => {
         .select('user_id, task_id, is_completed')
         .eq('log_date', today);
 
-      // 3. جلب إجمالي التاسكات
+      // 3. جلب إجمالي التاسكات مع تفاصيل اليوم
       const { data: allTasks } = await supabase
         .from('plan_tasks')
-        .select('plan_id, id');
+        .select('plan_id, id, day_name, day_number');
 
       const formatted = profiles?.map((p) => {
         const latestPlan = p.plans?.sort((a, b) =>
           new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         )[0];
 
-        const planTaskIds = new Set(
-          allTasks?.filter(t => t.plan_id === latestPlan?.id).map(t => t.id) || []
-        );
-        const total = planTaskIds.size;
+        let currentDayNum = 1;
+        if (latestPlan?.created_at) {
+          const startDate = new Date(latestPlan.start_date || latestPlan.created_at);
+          startDate.setHours(0, 0, 0, 0);
+          const now = new Date();
+          now.setHours(0, 0, 0, 0);
+          currentDayNum = Math.max(1, Math.floor((now.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+        }
+
+        const todayTasks = allTasks?.filter(t => {
+          if (t.plan_id !== latestPlan?.id) return false;
+          if (t.day_number !== undefined && t.day_number !== null) {
+            return t.day_number === currentDayNum;
+          }
+          const name = t.day_name || "";
+          if (currentDayNum === 1 && /اليوم\s*(الأول|1($|\D))/.test(name)) return true;
+          const match = name.match(/\d+/);
+          if (match) return parseInt(match[0], 10) === currentDayNum;
+          return true;
+        }) || [];
+
+        const todayTaskIds = new Set(todayTasks.map(t => t.id));
+        const total = todayTaskIds.size;
 
         const done = todayLogs?.filter(
-          l => l.user_id === p.id && l.is_completed && planTaskIds.has(l.task_id)
+          l => l.user_id === p.id && l.is_completed && todayTaskIds.has(l.task_id)
         ).length ?? 0;
 
         const pct = total > 0 ? Math.round((done / total) * 100) : 0;
@@ -90,7 +113,25 @@ const DoctorPerformance: React.FC = () => {
     }
   };
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => { 
+    fetchData(); 
+
+    // ⚡ الاستماع اللحظي لتنفيذ الوجبات والتمارين من تطبيق الموبايل
+    const channel = supabase
+      .channel('doctor_daily_task_logs_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'daily_task_logs' },
+        () => {
+          fetchData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
 
   const filteredClients = clients.filter(c => {
     const matchesSearch = c.full_name?.toLowerCase().includes(searchTerm.toLowerCase());
@@ -213,15 +254,23 @@ const PerformanceDetailView = ({ clientId, planId, planCreatedAt }: { clientId?:
       if (!planId || !planCreatedAt || !clientId) { setLoading(false); return; }
       setLoading(true);
       try {
-        const dayString = `اليوم ${selectedDayNum}`;
-
-        // 1. جلب مهام هذا اليوم المحدد
-        const { data: tasksData } = await supabase
+        // 1. جلب كل مهام الخطة وتحديد مهام اليوم المختار
+        const { data: allPlanTasks } = await supabase
           .from('plan_tasks')
           .select('*')
           .eq('plan_id', planId)
-          .eq('day_name', dayString) 
           .order('order_index', { ascending: true });
+
+        const dayTasks = allPlanTasks?.filter(t => {
+          if (t.day_number !== undefined && t.day_number !== null) {
+            return t.day_number === selectedDayNum;
+          }
+          const name = t.day_name || "";
+          if (selectedDayNum === 1 && /اليوم\s*(الأول|1($|\D))/.test(name)) return true;
+          const match = name.match(/\d+/);
+          if (match) return parseInt(match[0], 10) === selectedDayNum;
+          return name.includes(String(selectedDayNum));
+        }) || [];
 
         // 2. حساب التاريخ المقابل لليوم المحدد
         const start = new Date(planCreatedAt);
@@ -242,7 +291,7 @@ const PerformanceDetailView = ({ clientId, planId, planCreatedAt }: { clientId?:
           logsData?.filter(l => l.is_completed).map(l => l.task_id) || []
         );
 
-        setTasks(tasksData || []);
+        setTasks(dayTasks);
         setCompletedTaskIds(completedIds);
       } catch (err) {
         console.error("Error loading tasks and logs:", err);
