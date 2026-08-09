@@ -244,6 +244,20 @@ DROP POLICY IF EXISTS "Payment requests delete access" ON public.payment_request
 DROP TRIGGER IF EXISTS enforce_payment_status_security ON public.payment_requests;
 DROP FUNCTION IF EXISTS prevent_payment_status_escalation();
 
+CREATE OR REPLACE FUNCTION prevent_payment_status_escalation()
+RETURNS TRIGGER AS $$
+BEGIN
+  IF TG_OP = 'INSERT' AND NEW.status IS NOT NULL AND NEW.status != 'pending' THEN
+    RAISE EXCEPTION 'New payment requests must have pending status.';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+CREATE TRIGGER enforce_payment_status_security
+  BEFORE INSERT ON public.payment_requests
+  FOR EACH ROW EXECUTE FUNCTION prevent_payment_status_escalation();
+
 
 CREATE POLICY "Payment requests read access" ON public.payment_requests
 FOR SELECT USING (
@@ -251,10 +265,11 @@ FOR SELECT USING (
   public.is_admin()
 );
 
--- Clients use secure RPC functions to insert payment requests.
--- Direct inserts are restricted to admins only to prevent arbitrary modifications of amount and status.
+-- Clients insert their own requests.
+-- The enforce_payment_status_security trigger ensures they can only create requests with 'pending' status.
 CREATE POLICY "Payment requests insert access" ON public.payment_requests
 FOR INSERT WITH CHECK (
+  auth.uid() = user_id OR
   public.is_admin()
 );
 
